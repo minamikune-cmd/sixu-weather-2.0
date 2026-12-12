@@ -1,0 +1,8 @@
+# 四序天气 PHP 版 - Apache 可选配置（Nginx 面板可忽略本文件）
+# 安全响应头由 index.php / api.php 直接输出，此处仅补充静态资源缓存
+
+<IfModule mod_headers.c>
+  <FilesMatch "\.(css|js|svg)$">
+    Header set Cache-Control "public, max-age=86400"
+  </FilesMatch>
+</IfModule>
