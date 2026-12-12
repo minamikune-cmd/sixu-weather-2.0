@@ -2,7 +2,17 @@
 # 安全响应头由 index.php / api.php 直接输出，此处仅补充静态资源缓存
 
 <IfModule mod_headers.c>
-  <FilesMatch "\.(css|js|svg)$">
+  <FilesMatch "\.(css|js|svg|png)$">
     Header set Cache-Control "public, max-age=86400"
   </FilesMatch>
+  # 资源地址带版本参数（index.php 里的 asset() 用文件修改时间生成），
+  # 因此长缓存不会让老访客用旧文件。但 Service Worker 与 manifest 必须每次回源校验，
+  # 否则新版本要等 24 小时缓存过期才会被浏览器发现。
+  <FilesMatch "^(sw\.js|manifest\.json)$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+</IfModule>
+
+<IfModule mod_mime.c>
+  AddType application/manifest+json .json
 </IfModule>

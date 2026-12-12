@@ -7,6 +7,22 @@ header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: strict-origin-when-cross-origin');
 header('Permissions-Policy: geolocation=(self), camera=(), microphone=()');
 header('X-Frame-Options: DENY');
+// 内容安全策略：页面只允许加载本站资源；样式与脚本全部走外链文件，页面内无内联脚本/样式。
+// 若日后需要引入外部字体或第三方脚本，必须同步修改这里的 connect-src / font-src / script-src。
+header("Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'");
+
+/**
+ * 静态资源版本化：把文件修改时间作为查询参数附加在资源地址后。
+ * 这样 .htaccess 里“静态资源缓存 24 小时”的强缓存不会让老访客继续使用旧文件——
+ * 文件一变，地址就变，浏览器必然重新下载。
+ */
+function asset(string $relativePath): string
+{
+    $file = __DIR__ . '/' . ltrim($relativePath, '/');
+    clearstatcache(true, $file);
+    $version = is_file($file) ? (string)filemtime($file) : '1';
+    return $relativePath . '?v=' . $version;
+}
 ?>
 <!doctype html>
 <html lang="zh-CN">
@@ -15,8 +31,10 @@ header('X-Frame-Options: DENY');
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#263b54" />
     <meta name="description" content="四序天气：真实天气、四季主题与昼夜动态场景，支持城市搜索、自动定位、24 小时与 7 天预报。" />
-    <link rel="icon" type="image/svg+xml" href="assets/favicon.svg" />
-    <link rel="stylesheet" href="assets/css/app.css" />
+    <link rel="icon" type="image/svg+xml" href="<?= asset('assets/favicon.svg') ?>" />
+    <link rel="manifest" href="<?= asset('manifest.json') ?>" />
+    <link rel="apple-touch-icon" href="<?= asset('assets/icons/icon-192.png') ?>" />
+    <link rel="stylesheet" href="<?= asset('assets/css/app.css') ?>" />
     <title>四序天气 · 此刻的天空</title>
   </head>
   <body>
@@ -94,7 +112,7 @@ header('X-Frame-Options: DENY');
     </div>
 
     <div id="svg-defs" hidden></div>
-    <script src="assets/js/icons.js"></script>
-    <script src="assets/js/app.js"></script>
+    <script src="<?= asset('assets/js/icons.js') ?>"></script>
+    <script src="<?= asset('assets/js/app.js') ?>"></script>
   </body>
 </html>

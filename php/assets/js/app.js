@@ -350,7 +350,7 @@
     toastTimer: null,
     selectedHour: 0,
     dialog: null, // 'city' | 'settings' | null
-    notice: !localStorage.getItem(KEYS.notice),
+    notice: readLocal(KEYS.notice, null) === null,
     locationDenied: false,
     bannerDismissed: false,
     locating: false
@@ -359,6 +359,8 @@
   var weatherRequest = { controller: null, lastKey: '' };
   var searchState = { timer: null, controller: null, query: '' };
   var renderedDialog = null; // 当前 dialogRoot 中渲染的是哪个对话框
+  var dialogFocus = { active: false, opener: null }; // 模态弹窗的焦点管理状态
+  var prevDialogOpen = false;                        // 上一轮渲染时是否存在 role=dialog 弹窗
 
   // 实时值供动画引擎读取（避免粒子重启）
   var live = { windSpeed: 10 };
@@ -467,6 +469,63 @@
       renderedDialog = null;
       dialogRoot.innerHTML = '';
     }
+    syncModalFocus();
+  }
+
+  // ---------------------------------------------------------------------------
+  // 模态弹窗焦点管理：打开时记录来源焦点，关闭时还原；Tab 循环限制在弹窗内
+  // ---------------------------------------------------------------------------
+  function activeModal() {
+    if (state.dialog) {
+      var dialog = dialogRoot.querySelector('[role="dialog"]');
+      if (dialog) return dialog;
+    }
+    if (noticeEl && !noticeEl.hidden) {
+      var notice = noticeEl.querySelector('[role="dialog"]');
+      if (notice) return notice;
+    }
+    return null;
+  }
+
+  function focusablesIn(container) {
+    var nodes = container.querySelectorAll(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    );
+    return Array.prototype.slice.call(nodes);
+  }
+
+  /**
+   * 弹窗从“无”到“有”时记录当前焦点，从“有”到“无”时把焦点还回去。
+   * 键盘与读屏用户因此不会在弹窗关闭后丢失位置。
+   * 只在开合转换时动作：弹窗内部的重新渲染不会抢走焦点（否则改设置时焦点会乱跳）。
+   */
+  function syncModalFocus() {
+    var dialogEl = state.dialog ? dialogRoot.querySelector('[role="dialog"]') : null;
+    var noticeOpen = !!(noticeEl && !noticeEl.hidden);
+    var open = !!(dialogEl || noticeOpen);
+
+    if (!open) {
+      if (dialogFocus.active) {
+        dialogFocus.active = false;
+        var opener = dialogFocus.opener;
+        dialogFocus.opener = null;
+        if (opener && opener !== document.body && typeof opener.focus === 'function' && document.contains(opener)) {
+          try { opener.focus(); } catch (e) { /* 元素已不可聚焦时忽略 */ }
+        }
+      }
+    } else if (!dialogFocus.active) {
+      dialogFocus.active = true;
+      dialogFocus.opener = document.activeElement;
+    } else if (!dialogEl && prevDialogOpen && noticeOpen) {
+      // 上层弹窗关闭、但首次访问的定位说明仍然打开：把焦点移到说明里的第一个可操作按钮
+      var remaining = noticeEl.querySelector('[role="dialog"]');
+      var remainingItems = remaining ? focusablesIn(remaining) : [];
+      if (remainingItems.length > 0) {
+        try { remainingItems[0].focus(); } catch (e) { /* 忽略 */ }
+      }
+    }
+
+    prevDialogOpen = !!dialogEl;
   }
 
   function renderBanner() {
@@ -519,6 +578,23 @@
     mainEl.innerHTML = heroHtml(scene) + metricsHtml() + hourlyHtml() + dailyHtml(scene);
     var newScrollHost = document.getElementById('hourly-scroll');
     if (newScrollHost) newScrollHost.scrollLeft = scrollLeft;
+    applyRangeTracks();
+  }
+
+  /**
+   * 七日高低温区间条的位置与宽度改由脚本赋值（CSSOM），页面里不再出现内联 style 属性。
+   * 原因：内容安全策略（style-src 'self'）会拦截内联样式属性，但不拦截脚本对
+   * element.style 的赋值，因此这样改之后严格 CSP 也能正常渲染。
+   */
+  function applyRangeTracks() {
+    var bars = mainEl.querySelectorAll('.range-track > i[data-range-left]');
+    for (var i = 0; i < bars.length; i++) {
+      var bar = bars[i];
+      bar.style.left = bar.getAttribute('data-range-left') + '%';
+      bar.style.width = bar.getAttribute('data-range-width') + '%';
+      bar.removeAttribute('data-range-left');
+      bar.removeAttribute('data-range-width');
+    }
   }
 
   function renderLoading() {
@@ -704,12 +780,13 @@
     var rows = days.map(function (day, index) {
       var left = (day.temperatureMin - overallMin) / range * 100;
       var widthPct = Math.max(8, (day.temperatureMax - day.temperatureMin) / range * 100);
+      var barWidth = Math.min(widthPct, 100 - left);
       return '<article class="day-row">' +
         '<div class="day-date"><strong>' + formatDay(day.date, index) + '</strong><span>' + formatMonthDay(day.date) + '</span></div>' +
         '<div class="day-condition">' + weatherIconSvg(day.weatherCode, true, 38) + '<span>' + weatherDescription(day.weatherCode) + '</span></div>' +
         '<div class="day-rain" title="降水概率">' + icon('droplets', 14) + day.precipitationProbabilityMax + '%</div>' +
         '<div class="day-range"><span>' + formatTemperature(day.temperatureMin, prefs.temperatureUnit) + '</span>' +
-        '<div class="range-track" aria-hidden="true"><i style="left:' + left + '%;width:' + Math.min(widthPct, 100 - left) + '%"></i></div>' +
+        '<div class="range-track" aria-hidden="true"><i data-range-left="' + left.toFixed(2) + '" data-range-width="' + barWidth.toFixed(2) + '"></i></div>' +
         '<strong>' + formatTemperature(day.temperatureMax, prefs.temperatureUnit) + '</strong></div>' +
         '<div class="day-sun"><span>' + icon('sunrise', 14) + localTimeFromIso(day.sunrise) + '</span>' +
         '<span>' + icon('sunset', 14) + localTimeFromIso(day.sunset) + '</span></div></article>';
@@ -1261,6 +1338,27 @@
     if (event.key === 'Escape' && state.dialog) {
       state.dialog = null;
       renderChrome();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    var modal = activeModal();
+    if (!modal) return;
+    var items = focusablesIn(modal);
+    if (items.length === 0) return;
+    var first = items[0];
+    var last = items[items.length - 1];
+    var current = document.activeElement;
+    if (!modal.contains(current)) {
+      event.preventDefault();
+      first.focus();
+      return;
+    }
+    if (event.shiftKey && current === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && current === last) {
+      event.preventDefault();
+      first.focus();
     }
   });
 
@@ -1279,7 +1377,22 @@
   // ---------------------------------------------------------------------------
   // 初始化
   // ---------------------------------------------------------------------------
+  // ---------------------------------------------------------------------------
+  // 离线壳（Service Worker）：仅在安全上下文（HTTPS / localhost）注册，失败静默降级
+  // ---------------------------------------------------------------------------
+  function registerServiceWorker() {
+    // Service Worker 接口本身只在安全上下文（HTTPS / localhost）暴露，
+    // 因此不需要再判断 isSecureContext：不支持时直接跳过，注册失败静默降级。
+    if (!('serviceWorker' in navigator)) return;
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('sw.js').catch(function () {
+        /* 注册失败不影响在线使用，只是没有离线能力 */
+      });
+    });
+  }
+
   function init() {
+    registerServiceWorker();
     var cached = getCachedWeather(state.city.id);
     var fresh = cached && (Date.now() - cached.data.fetchedAt < CACHE_TTL);
     if (fresh) {
